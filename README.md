@@ -1,40 +1,124 @@
+<div align="center">
+
 # 🧰 statusline-toolkit
 
-![Statusline_toolkit](Statusline_toolkit.JPG)
+**A status line for [Claude Code](https://claude.com/product/claude-code) that tells you, at a glance, how full your context is, what the session costs, and how close you are to your rate limits — in your own currency.**
 
 [![Tests](https://github.com/gungunfebrianza/statusline-toolkit/actions/workflows/test.yml/badge.svg)](https://github.com/gungunfebrianza/statusline-toolkit/actions/workflows/test.yml)
 [![PyPI](https://img.shields.io/pypi/v/statusline-toolkit)](https://pypi.org/project/statusline-toolkit/)
+![Python](https://img.shields.io/badge/python-3.9%2B-blue)
+![Dependencies](https://img.shields.io/badge/dependencies-0-brightgreen)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
-**New to this project? Start here.** [Claude Code](https://claude.com/product/claude-code)
-is an AI coding assistant that runs in your terminal. It has a "status line" —
-a small strip of text at the bottom of the screen — that can show whatever a
-script tells it to. **statusline-toolkit *is* that script.** It turns the raw
-data Claude Code hands it into a friendly, color-coded line showing your
-model, cost, and usage — plus optional cost tracking, currency conversion,
-and a visual dashboard. No coding knowledge needed to use it: install it,
-run one setup command, and you're done.
+<img src="docs/screenshots/hero.png" alt="Three status lines as a session fills up: green at 12% context, amber at 58%, red at 91%, each with cost in USD and rupiah, lines changed, duration, burn rate and 5-hour/7-day rate limits" width="900">
+
+🐧 Linux · 🍎 macOS · 🪟 Windows &nbsp;·&nbsp; pure Python standard library &nbsp;·&nbsp; 100% local, no telemetry
+
+</div>
+
+```bash
+pipx install statusline-toolkit && statusline-toolkit --setup
+```
+
+That's it. The setup asks four quick questions, shows you a preview, and wires
+itself into Claude Code. Restart Claude Code and the line appears at the
+bottom of your screen.
+
+## 🤔 What is this?
+
+[Claude Code](https://claude.com/product/claude-code) is an AI coding
+assistant that runs in your terminal. It has a *status line*, a strip of
+text at the bottom of the screen that shows whatever a script prints.
+**statusline-toolkit is that script.** On every update Claude Code hands it
+a JSON payload about the session, and it turns that into one color-coded
+line:
 
 ```
-[Claude Sonnet 5] (my-project) ▕████▎     ▏ 42% | $0.1234 (~Rp 2.011) | +156/-23 | 45s | $9.87/hr | 5h: 24% 7d: 41%
+[Claude Sonnet 5] (my-project) ▕████▎     ▏ 42% | $0.1234 (~Rp 2.271) | +156/-23 | 45s | $9.87/hr | 5h: 24% 7d: 41%
+ └ model          └ project    └ context used    └ cost (+ your currency)  └ lines  └ time └ burn rate └ rate limits
 ```
-*(That line above is what you'll see — model name, context used, cost, and more, all in one glance.)*
 
-🐧 Linux · 🍎 macOS · 🪟 Windows — works the same everywhere. [MIT licensed](LICENSE).
+Here it is running inside Claude Code:
 
-## ✨ Features
+![The toolkit's status line running at the bottom of Claude Code](Statusline_toolkit.JPG)
+
+## ✨ Highlights
 
 | | |
 |---|---|
-| 🎨 **Color-coded summary** | A one-line status bar that turns green→amber→red as your context fills up, so you see problems before they happen. |
-| 🌈 **Fully customizable colors** | Model, project, cost, burn rate, and duration each have their own color — pick your own in one config file. |
-| 💱 **Any currency** | Show cost in EUR, JPY, IDR, or any world currency — not just USD. |
-| 📊 **Cost tracking + dashboard** | Optionally log what every session costs, then see it as a report *or* a visual HTML chart. |
-| 📏 **Never overflows** | Automatically shrinks to fit narrow terminals instead of wrapping or cutting off. |
-| ⚙️ **Set it and forget it** | Save your preferred settings once; no more retyping the same flags. |
-| 🧩 **Extensible** | Add your own custom info (like your git branch) with a tiny plugin file. |
-| 🔒 **100% local & private** | No network calls, no accounts, no telemetry — everything lives in plain JSON files you control. |
-| 🪶 **Zero dependencies** | Pure Python standard library. Nothing to `pip install` just to try it. |
+| 🚦 **Warns before it's too late** | Context and rate-limit percentages blend green → amber → red, so you notice a filling context window before it bites. |
+| 💱 **Your currency, not just USD** | EUR, JPY, IDR or any ISO code, from rates you control. No API keys, no network calls. |
+| 📊 **Know where the money went** | Opt-in tracking, then a cost report, a per-session breakdown and an HTML dashboard by day, project and model. |
+| 📏 **Never wraps, never truncates** | On a narrow terminal, labels shorten first (`Sonnet 5`, `$0.12`), then the least important segments drop. |
+| 🎨 **Make it yours** | Four bar styles, per-segment colors, clickable links, and plugins for anything else (git branch, weather, ...). |
+| 🩺 **Self-diagnosing** | `--doctor` checks the whole setup and tells you exactly what to fix. |
+| ⚡ **Fast** | About 25 ms per render: it imports only what a render needs and uses Python's bytecode cache. |
+| 🪶 **Zero dependencies** | Pure Python standard library. Nothing else to install. |
+
+## 📸 Tour
+
+<table>
+<tr>
+<td width="50%" valign="top">
+
+**Guided setup.** `--setup` asks for your currency (and its rate, if none is
+configured yet), bar style, tracking and links, and shows the result before
+writing anything.
+
+<img src="docs/screenshots/setup.png" alt="The interactive --setup wizard">
+
+</td>
+<td width="50%" valign="top">
+
+**Pick your look.** `--preview` renders your line in all four bar styles,
+and shows how it shortens to fit narrower terminals.
+
+<img src="docs/screenshots/preview.png" alt="--preview showing blocks, braille, dots and ascii bar styles and the line at 120 to 40 columns">
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+**Where did the money go?** `--stats` totals tracked sessions by day,
+project or model, in USD and your currency.
+
+<img src="docs/screenshots/stats.png" alt="--stats report of cost per day with a rupiah estimate">
+
+</td>
+<td valign="top">
+
+**Drill into one session.** `--session` lists recent sessions; give it an ID
+(or a prefix) for the details. A session that ran past midnight is split
+across both days.
+
+<img src="docs/screenshots/session.png" alt="--session listing recent sessions and the details of one that ran past midnight">
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+**See it as a dashboard.** `--dashboard --open` writes a self-contained HTML
+page (no JavaScript, no CDN) that follows your system's light or dark mode.
+
+<img src="docs/screenshots/dashboard.png" alt="HTML usage dashboard in dark mode with cost cards and bar charts by day, project and model">
+
+</td>
+<td valign="top">
+
+**Something off? Ask the doctor.** `--doctor` checks your Python,
+`settings.json`, launcher, config (typos included), rates, history and every
+plugin, and explains anything that's broken.
+
+<img src="docs/screenshots/doctor.png" alt="--doctor output with OK, INFO, WARN and FAIL checks">
+
+</td>
+</tr>
+</table>
+
+<sub>Screenshots are real output from the toolkit on sample data, rendered by
+<a href="docs/make_screenshots.py">docs/make_screenshots.py</a>.</sub>
 
 ## 📚 Contents
 
@@ -47,6 +131,7 @@ run one setup command, and you're done.
 - [📊 Cost tracking: history, stats, and a dashboard](#cost-tracking-history-stats-and-a-dashboard)
 - [⚙️ Personal defaults file](#personal-defaults-file)
 - [🧩 Plugin segments](#plugin-segments)
+- [⚡ Performance](#performance)
 - [📁 Project layout](#project-layout)
 - [🧪 Tests](#tests)
 - [❓ Troubleshooting](#troubleshooting)
@@ -142,7 +227,7 @@ Run `--help` any time for the same reference from the source.
 ## 📖 Reading the summary line
 
 ```
-[Claude Sonnet 5] (my-project) ▕████▎     ▏ 42% | $0.1234 (~Rp 2.011) | +156/-23 | 45s | $9.87/hr | 5h: 24% 7d: 41%
+[Claude Sonnet 5] (my-project) ▕████▎     ▏ 42% | $0.1234 (~Rp 2.271) | +156/-23 | 45s | $9.87/hr | 5h: 24% 7d: 41%
 ```
 
 | Segment | Meaning | Default color |
@@ -150,7 +235,7 @@ Run `--help` any time for the same reference from the source.
 | `[Claude Sonnet 5]` | 🤖 Model name. | 🔵 cyan |
 | `(my-project)` | 📂 Current project folder — helps tell sessions apart. | 🔵 blue |
 | `▕████▎     ▏ 42%` | 🎯 Context window used, color-coded green→amber→red. The default `blocks` bar fills in 1/8-cell steps; see [bar styles](#bar-styles). | gradient |
-| `$0.1234 (~Rp 2.011)` | 💵 USD cost, plus a converted estimate if `--currency`/`--idr` is passed. | 🟡 yellow |
+| `$0.1234 (~Rp 2.271)` | 💵 USD cost, plus a converted estimate if `--currency`/`--idr` is passed. | 🟡 yellow |
 | `+156/-23` | ➕➖ Lines added/removed, colored git-style (green/red). | 🟢/🔴 fixed |
 | `45s` | ⏱️ Session duration. | ⚪ gray |
 | `$9.87/hr` | 🔥 **Burn rate** — cost extrapolated to an hourly pace (a derived number, not a raw field). | 🟣 magenta |
@@ -407,6 +492,29 @@ skipped, never crashes the statusline.** Disable loading with
 > way you'd treat any script before running it. Never copy a plugin from
 > an untrusted source without reading it first.
 
+## ⚡ Performance
+
+Claude Code starts a new process for every status line update, so startup
+time is the whole cost of a render. Three things keep it low:
+
+- **Bytecode cache.** `--setup` installs a launcher that *imports* the toolkit
+  instead of running the `.py` file, so Python reuses its compiled bytecode
+  rather than recompiling about 2,000 lines on every render.
+- **Lazy imports.** Modules that only some commands need (`html`,
+  `webbrowser`, `shutil`, `platform`, ...) are imported only by those
+  commands. A test fails if a plain render imports any of them again.
+- **No needless writes.** With `--track`, a render where the session's cost
+  hasn't changed doesn't touch the disk.
+
+Import plus render, measured in-process (median of 20 runs on one Windows
+machine; absolute numbers vary by machine):
+
+| Version | Time |
+|---|---|
+| 1.0.0 (runs the script file) | ~92 ms |
+| History log, before lazy imports | ~84 ms |
+| Now | **~25 ms** |
+
 ## 📁 Project layout
 
 | File | Purpose |
@@ -414,6 +522,7 @@ skipped, never crashes the statusline.** Disable loading with
 | `statusline_toolkit.py` | The CLI, including the `--setup` installer. |
 | `exchange_rate.json` | Bundled USD→currency rates, used until you have your own. |
 | `sample_statusline_data.json` | Example payload for trying the tool offline. |
+| `docs/screenshots/`, `docs/make_screenshots.py` | README screenshots, and the script that renders them from real toolkit output (needs Chrome). |
 | `test_statusline_toolkit.py` | Unit tests. |
 | `CHANGELOG.md` | What changed, release by release. |
 | `LICENSE` | MIT license. |
