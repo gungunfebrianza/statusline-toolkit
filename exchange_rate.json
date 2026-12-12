@@ -1,7 +1,7 @@
 {
   "rates": {
-    "IDR": 16300
+    "IDR": 18407
   },
-  "updated_at": "2026-07-06",
+  "updated_at": "2026-12-12",
   "note": "Manually maintained, not fetched live. Add more currencies as needed, e.g. \"EUR\": 0.92, \"JPY\": 149.5. Update rates yourself from a source like xe.com or Google Finance whenever you want a more current estimate."
 }
