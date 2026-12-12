@@ -6,6 +6,10 @@ follows [Keep a Changelog](https://keepachangelog.com/).
 ## [Unreleased]
 
 ### Fixed
+- `--dashboard` in dark mode showed light cards and bar tracks with almost
+  invisible text: the dark-mode CSS came before the rules it was meant to
+  override. The value column is also wider, so amounts with a converted
+  currency no longer wrap.
 - Usage history and personal exchange rates no longer live next to the
   script. For a pip/pipx install that was inside `site-packages`, so an
   upgrade or reinstall deleted them. They now live in
