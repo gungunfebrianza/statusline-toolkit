@@ -958,13 +958,8 @@ DASHBOARD_CSS = """
 :root { color-scheme: light dark; }
 body {
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-    margin: 2rem auto; max-width: 720px; padding: 0 1rem;
+    margin: 2rem auto; max-width: 800px; padding: 0 1rem;
     background: #ffffff; color: #1a1a1a;
-}
-@media (prefers-color-scheme: dark) {
-    body { background: #111318; color: #e8e8e8; }
-    .card { background: #1c1f26; }
-    .bar-track { background: #2a2e37; }
 }
 h1 { font-size: 1.5rem; margin-bottom: 0.25rem; }
 .subtitle { opacity: 0.7; margin-top: 0; margin-bottom: 2rem; }
@@ -991,13 +986,19 @@ h2 { font-size: 1.05rem; margin-bottom: 0.75rem; }
 }
 .bar-track { flex: 1; background: #ececef; border-radius: 4px; height: 18px; overflow: hidden; }
 .bar-fill { background: #6366f1; height: 100%; border-radius: 4px; }
-.bar-value { width: 190px; flex-shrink: 0; font-size: 0.85rem; opacity: 0.85; }
+.bar-value { width: 250px; flex-shrink: 0; font-size: 0.85rem; opacity: 0.85; }
 .highlight-badge {
     font-size: 0.7rem; font-weight: 600; background: #6366f1; color: #fff;
     padding: 0.05rem 0.4rem; border-radius: 3px; margin-left: 0.5rem;
 }
 .empty { opacity: 0.6; font-style: italic; }
 .generated { opacity: 0.5; font-size: 0.8rem; margin-top: 2rem; }
+/* Last, so these override the light-mode rules above (same specificity, later wins). */
+@media (prefers-color-scheme: dark) {
+    body { background: #111318; color: #e8e8e8; }
+    .card { background: #1c1f26; }
+    .bar-track { background: #2a2e37; }
+}
 """.strip()
 
 
