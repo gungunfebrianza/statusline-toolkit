@@ -16,7 +16,7 @@ and a visual dashboard. No coding knowledge needed to use it: install it,
 run one setup command, and you're done.
 
 ```
-[Claude Sonnet 5] (my-project) [####------] 42% | $0.1234 (~Rp 2.011) | +156/-23 | 45s | $9.87/hr | 5h: 24% 7d: 41%
+[Claude Sonnet 5] (my-project) ▕████▎     ▏ 42% | $0.1234 (~Rp 2.011) | +156/-23 | 45s | $9.87/hr | 5h: 24% 7d: 41%
 ```
 *(That line above is what you'll see — model name, context used, cost, and more, all in one glance.)*
 
@@ -117,13 +117,18 @@ python statusline_toolkit.py --input sample_statusline_data.json --no-color
 | `--rate-file PATH` | Use a different exchange-rate file. |
 | `--no-color` | Disable ANSI colors (also honors `NO_COLOR`). |
 | `--width N` | Override the detected terminal width for adaptive layout. |
-| `--no-adapt` | Never drop segments to fit the width — always the full line. |
-| `--setup` | Install as your Claude Code `statusLine`, then exit. |
-| `-y, --yes` | With `--setup`, skip the overwrite confirmation. |
+| `--no-adapt` | Never shorten or drop segments to fit the width — always the full line. |
+| `--bar-style NAME` | Progress bar look: `blocks` (default), `braille`, `dots`, or `ascii`. |
+| `--hyperlinks` | Make the project name and cost clickable [links](#clickable-links). |
+| `--preview` | Show the line in every bar style and at several widths, then exit. |
+| `--doctor` | Check the whole installation and explain what to fix, then exit. |
+| `--setup` | Install as your Claude Code `statusLine`, then exit. Asks a few questions when run in a terminal on its own. |
+| `-y, --yes` | With `--setup`, skip the questions and the overwrite confirmation. |
 | `--settings-file PATH` | With `--setup`, target a different `settings.json`. |
 | `--track` | Record this session's cost to history, for `--stats`/`--dashboard`. |
 | `--stats` | Print a cost report from tracked history, then exit. |
 | `--by-project` / `--by-model` | With `--stats`, group by project/model instead of day. |
+| `--session [ID]` | List recent tracked sessions, or show one session's details (ID or a unique prefix). |
 | `--history-file PATH` | Use a different history file. |
 | `--dashboard` | Render an HTML usage dashboard from tracked history, then exit. |
 | `--dashboard-file PATH` | Where to write the dashboard (default: next to the history file). |
@@ -137,14 +142,14 @@ Run `--help` any time for the same reference from the source.
 ## 📖 Reading the summary line
 
 ```
-[Claude Sonnet 5] (my-project) [####------] 42% | $0.1234 (~Rp 2.011) | +156/-23 | 45s | $9.87/hr | 5h: 24% 7d: 41%
+[Claude Sonnet 5] (my-project) ▕████▎     ▏ 42% | $0.1234 (~Rp 2.011) | +156/-23 | 45s | $9.87/hr | 5h: 24% 7d: 41%
 ```
 
 | Segment | Meaning | Default color |
 |---|---|---|
 | `[Claude Sonnet 5]` | 🤖 Model name. | 🔵 cyan |
 | `(my-project)` | 📂 Current project folder — helps tell sessions apart. | 🔵 blue |
-| `[####------] 42%` | 🎯 Context window used, color-coded green→amber→red. | gradient |
+| `▕████▎     ▏ 42%` | 🎯 Context window used, color-coded green→amber→red. The default `blocks` bar fills in 1/8-cell steps; see [bar styles](#bar-styles). | gradient |
 | `$0.1234 (~Rp 2.011)` | 💵 USD cost, plus a converted estimate if `--currency`/`--idr` is passed. | 🟡 yellow |
 | `+156/-23` | ➕➖ Lines added/removed, colored git-style (green/red). | 🟢/🔴 fixed |
 | `45s` | ⏱️ Session duration. | ⚪ gray |
@@ -159,13 +164,41 @@ terminals with 24-bit color support — falling back to plain basic-ANSI
 colors otherwise. `--no-color` or `NO_COLOR=1` turns all of it off. Want
 different colors? See [🌈 Customizing colors](#customizing-colors).
 
-**Adaptive width:** if the full line wouldn't fit your terminal, the least
-essential segments drop first — rate limits, then burn rate, duration,
+**Adaptive width:** if the full line wouldn't fit your terminal, segments
+are first *shortened* — `Claude Sonnet 5` becomes `Sonnet 5`, long project
+names are cut to 12 characters with `…`, `5h: 24%` becomes `5h:24%`, and the
+cost is rounded to cents. Only if that isn't enough do the least
+essential segments drop — rate limits, then burn rate, duration,
 lines, project, currency — until it fits, or down to just
 `[model] [bar] % | $cost` if space is very tight. Use `--width N` to set
 the width explicitly (handy since Claude Code runs this headless, so
 there's often nothing real to detect) or `--no-adapt` to always print the
 full line.
+
+### Bar styles
+
+```
+blocks   ▕████▎     ▏ 42%   (default: 1/8-cell steps, so 80 levels in 10 cells)
+braille  ⣿⣿⣿⣿⣀⣀⣀⣀⣀⣀ 42%   (half-cell steps)
+dots     ●●●●○○○○○○ 42%   (half-cell steps, ◐)
+ascii    [####------] 42%   (the original look, safe on any terminal)
+```
+
+Pick one with `--bar-style NAME` or `"bar_style": "NAME"` in your
+[personal defaults file](#personal-defaults-file). `--preview` shows your
+own line in all four, plus how it shortens at narrower widths:
+
+```bash
+python statusline_toolkit.py --preview
+python statusline_toolkit.py --preview --input my_payload.json --currency EUR
+```
+
+### Clickable links
+
+With `--hyperlinks` (or `"hyperlinks": true`), the project name opens the
+project folder and the cost opens your [usage dashboard](#cost-tracking-history-stats-and-a-dashboard)
+once you've generated one. It uses OSC 8 terminal hyperlinks, so it's off
+by default: terminals without OSC 8 support just show the plain text.
 
 ## 🌈 Customizing colors
 
@@ -202,21 +235,43 @@ same way it disables everything else.
 ## 🖥️ Installing as your Claude Code status line
 
 ```bash
-python statusline_toolkit.py --setup                       # default: IDR
+python statusline_toolkit.py --setup                       # interactive: asks a few questions
+python statusline_toolkit.py --setup -y                    # no questions, default: IDR
 python statusline_toolkit.py --setup --currency EUR         # a different currency
 python statusline_toolkit.py --setup --currency EUR --track # also track cost history
 ```
 
-This detects your OS and writes a `statusLine` entry into
+Run on its own in a terminal, `--setup` walks you through currency (and
+asks for its exchange rate if none is configured yet), bar style, cost
+tracking and clickable links, shows what your line will look like, and
+only then writes anything. Passing any of those options, or `-y`, skips
+the questions.
+
+It detects your OS and writes a `statusLine` entry into
 `~/.claude/settings.json`, backing up any existing config first. It's
-idempotent (safe to re-run) and asks before overwriting a different
-`statusLine` (skip with `-y`). Restart Claude Code afterward to see it
-take effect.
+idempotent (safe to re-run), updates an older statusline-toolkit entry in
+place, and asks before overwriting anyone else's `statusLine` (skip with
+`-y`). Restart Claude Code afterward to see it take effect.
+
+The installed command imports the toolkit as a module through a short
+`python -c` one-liner instead of running the `.py` file. Python caches the
+compiled bytecode of imported modules but never of a script it runs
+directly, so this skips recompiling the whole file on every render. The
+one-liner also takes your project folder (where Claude Code runs the status
+line) off Python's import path, so a file like `json.py` in a project can't
+replace the code the toolkit runs. If you set up an
+older version, re-run `--setup` to switch; `--doctor` tells you whether you
+need to.
 
 ## 💱 Currency conversion
 
-`exchange_rate.json` holds manually maintained rates you control — no
-network calls, no API keys:
+Rates are manually maintained values you control — no network calls, no
+API keys. Your own rates live in
+`~/.claude/statusline-toolkit/exchange_rate.json`, outside the install
+directory, so upgrading or reinstalling never loses them. Until that file
+exists, the `exchange_rate.json` shipped next to the script is used. The
+`--setup` questions create it for you when you pick a currency that has no
+rate yet. The format:
 
 ```json
 {
@@ -235,14 +290,16 @@ old, you'll get a one-line reminder to refresh it.
 
 ## 📊 Cost tracking: history, stats, and a dashboard
 
-`--track` records each session's cost to `usage_history.json` (keyed by
-session, so re-renders don't double-count). Then:
+`--track` records each session's cost to
+`~/.claude/statusline-toolkit/usage_history.jsonl`. Then:
 
 ```bash
 python statusline_toolkit.py --input sample_statusline_data.json --track
 python statusline_toolkit.py --stats                 # grouped by day
 python statusline_toolkit.py --stats --by-project     # or by project / --by-model
 python statusline_toolkit.py --dashboard --open       # visual HTML report
+python statusline_toolkit.py --session               # most recent sessions
+python statusline_toolkit.py --session 3f2a           # one session, by ID or unique prefix
 
 # Both also accept the same currency conversion as the summary line
 python statusline_toolkit.py --stats --currency EUR
@@ -265,8 +322,32 @@ A couple of details that make the dashboard easier to scan at a glance:
   saved currency) adds a converted estimate next to every dollar amount, in
   both `--stats` and `--dashboard` — not just the live summary line.
 
+`--session ID` shows one session in detail: first and last seen, total
+cost, the models and projects it used, and its cost by day and by model
+when there is more than one.
+
+How the history works:
+
+- **It's an append-only log**, one JSON line per change. Renders where
+  nothing changed (the common case) don't write to disk at all, and
+  several Claude Code sessions running at once can't overwrite each
+  other's updates.
+- **Costs land on the right day.** Each line records the session's running
+  total at that moment, so a session that runs past midnight has its cost
+  split between the two days, and switching model mid-session splits it
+  between the models.
+- **It stays small.** Once the log passes 1 MiB, `--stats`, `--dashboard`
+  and `--session` compact it, dropping in-between snapshots without
+  changing any total.
+- **Older history is migrated.** Earlier versions kept a
+  `usage_history.json` next to the script (inside `site-packages` for a
+  pip install, where an upgrade would delete it). It's copied into the
+  new location automatically the first time it's needed, and the old file
+  is left untouched. A custom `--history-file` in the old format is
+  converted in place on the next `--track` render.
+
 Everything here is opt-in and local: nothing is tracked or rendered unless
-you ask, and `usage_history.json` is plain JSON you can inspect or delete
+you ask, and the history is plain JSON lines you can inspect or delete
 anytime.
 
 ## ⚙️ Personal defaults file
@@ -284,7 +365,8 @@ Tired of retyping the same flags? Put them in
 
 Every key is optional and mirrors a CLI flag (`no_color`, `by_project`,
 `by_model`, `no_adapt`, `rate_file`, `history_file`, `plugins_dir`,
-`no_plugins` are all supported too). **CLI flags always override the
+`no_plugins`, `bar_style`, `hyperlinks` are all supported too). `--doctor`
+points out unknown keys, which are usually typos. **CLI flags always override the
 file.** Use `--config PATH` for a different file (e.g. separate
 personal/work profiles).
 
@@ -330,7 +412,7 @@ skipped, never crashes the statusline.** Disable loading with
 | File | Purpose |
 |---|---|
 | `statusline_toolkit.py` | The CLI, including the `--setup` installer. |
-| `exchange_rate.json` | Your USD→currency rates. |
+| `exchange_rate.json` | Bundled USD→currency rates, used until you have your own. |
 | `sample_statusline_data.json` | Example payload for trying the tool offline. |
 | `test_statusline_toolkit.py` | Unit tests. |
 | `CHANGELOG.md` | What changed, release by release. |
@@ -338,7 +420,8 @@ skipped, never crashes the statusline.** Disable loading with
 | `pyproject.toml` | Packaging metadata, for `pip`/`pipx install`. |
 | `.github/workflows/test.yml` | CI: runs the test suite on Linux/macOS/Windows for every push and PR. |
 
-`usage_history.json`, `usage_dashboard.html`, `settings.json.bak`, and
+Everything in `~/.claude/statusline-toolkit/` (`usage_history.jsonl`,
+`usage_dashboard.html`, `exchange_rate.json`), `settings.json.bak`, and
 `~/.claude/statusline-toolkit.json` are all generated on demand — not
 part of a fresh checkout, safe to delete anytime.
 
@@ -351,6 +434,17 @@ python -m unittest test_statusline_toolkit.py -v
 Standard library `unittest` only — no test runner to install.
 
 ## ❓ Troubleshooting
+
+**Start with `--doctor`.** It checks your Python, the `statusLine` entry in
+`settings.json` (and that the interpreter and script it points at still
+exist), your personal defaults file (unknown keys, invalid colors), your
+exchange rates, your usage history, and every plugin. Plugins that are
+skipped silently while rendering are explained here, with the error and
+how long each one takes:
+
+```bash
+python statusline_toolkit.py --doctor
+```
 
 <details>
 <summary><strong>"No input JSON received" / "Input is not valid JSON"</strong></summary>
@@ -388,6 +482,6 @@ command; it works regardless of PATH.
 <summary><strong>`--setup` didn't seem to take effect</strong></summary>
 
 Restart Claude Code — `statusLine` config is only read at session start.
-Check `~/.claude/settings.json` for a `statusLine` block pointing at
-`statusline_toolkit.py`.
+Then run `--doctor`, which checks the `statusLine` block in
+`~/.claude/settings.json` for you.
 </details>

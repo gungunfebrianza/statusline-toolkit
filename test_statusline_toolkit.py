@@ -201,16 +201,38 @@ class VisibleLengthTests(unittest.TestCase):
 
 class BuildBarTests(unittest.TestCase):
     def test_bar_is_fully_filled_at_100_percent(self):
-        bar = st.build_bar(100, width=10, use_color=False)
+        bar = st.build_bar(100, width=10, use_color=False, style="ascii")
         self.assertEqual(bar, "[##########]")
 
     def test_bar_is_empty_at_0_percent(self):
-        bar = st.build_bar(0, width=10, use_color=False)
+        bar = st.build_bar(0, width=10, use_color=False, style="ascii")
         self.assertEqual(bar, "[----------]")
 
     def test_clamps_out_of_range_percentages(self):
-        self.assertEqual(st.build_bar(150, width=10, use_color=False), "[##########]")
-        self.assertEqual(st.build_bar(-20, width=10, use_color=False), "[----------]")
+        self.assertEqual(st.build_bar(150, width=10, use_color=False, style="ascii"), "[##########]")
+        self.assertEqual(st.build_bar(-20, width=10, use_color=False, style="ascii"), "[----------]")
+
+    def test_default_style_is_blocks(self):
+        self.assertEqual(st.build_bar(100, width=4, use_color=False), "▕████▏")
+
+    def test_blocks_style_fills_partial_cell_in_eighths(self):
+        # 42% of 10 cells = 33.6 eighths, rounded to 34 = 4 full cells plus a 2/8 cell
+        bar = st.build_bar(42, width=10, use_color=False, style="blocks")
+        self.assertEqual(bar, "▕" + "█" * 4 + "▎" + " " * 5 + "▏")
+
+    def test_every_style_keeps_the_same_visible_width(self):
+        for style in st.BAR_STYLES:
+            widths = {st.visible_length(st.build_bar(pct, width=10, use_color=False, style=style)) for pct in range(101)}
+            self.assertEqual(len(widths), 1, style)
+
+    def test_half_step_styles_show_half_cell(self):
+        self.assertEqual(st.build_bar(25, width=2, use_color=False, style="dots"), "◐○")
+        self.assertEqual(st.build_bar(25, width=2, use_color=False, style="braille"), "⡇⣀")
+
+    def test_unknown_style_falls_back_to_default(self):
+        self.assertEqual(
+            st.build_bar(50, use_color=False, style="nope"), st.build_bar(50, use_color=False, style=st.DEFAULT_BAR_STYLE)
+        )
 
 
 class FormatDurationTests(unittest.TestCase):
@@ -503,63 +525,66 @@ class InstallStatuslineTests(unittest.TestCase):
             self.assertIn("--idr", settings["statusLine"]["command"])
 
 
-class ReadWriteHistoryTests(unittest.TestCase):
-    def test_read_returns_empty_dict_when_file_missing(self):
-        self.assertEqual(st.read_history(Path("does-not-exist.json")), {})
+def _payload(session_id: str = "abc123", cost: float | None = 0.5, model: str = "Claude Sonnet 5",
+             project_dir: str = "/home/user/my-project") -> dict:
+    payload = {"session_id": session_id, "model": {"display_name": model}, "workspace": {"current_dir": project_dir}}
+    if cost is not None:
+        payload["cost"] = {"total_cost_usd": cost}
+    return payload
 
-    def test_read_returns_empty_dict_when_file_malformed(self):
+
+def _at(day: int, hour: int = 12) -> datetime.datetime:
+    return datetime.datetime(2026, 12, day, hour, 0, 0)
+
+
+class ReadHistoryEventsTests(unittest.TestCase):
+    def test_returns_empty_list_when_file_missing(self):
+        self.assertEqual(st.read_history_events(Path("does-not-exist.jsonl")), [])
+
+    def test_returns_empty_list_when_file_malformed(self):
         with tempfile.TemporaryDirectory() as tmp:
-            history_file = Path(tmp) / "usage_history.json"
+            history_file = Path(tmp) / "usage_history.jsonl"
             history_file.write_text("not valid json")
-            self.assertEqual(st.read_history(history_file), {})
+            self.assertEqual(st.read_history_events(history_file), [])
 
-    def test_read_returns_empty_dict_when_file_is_not_a_json_object(self):
+    def test_returns_empty_list_when_file_is_a_json_array(self):
         with tempfile.TemporaryDirectory() as tmp:
-            history_file = Path(tmp) / "usage_history.json"
+            history_file = Path(tmp) / "usage_history.jsonl"
             history_file.write_text(json.dumps([1, 2, 3]))
-            self.assertEqual(st.read_history(history_file), {})
+            self.assertEqual(st.read_history_events(history_file), [])
 
-    def test_write_then_read_round_trips(self):
+    def test_skips_unreadable_lines_but_keeps_the_rest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            history_file = Path(tmp) / "usage_history.jsonl"
+            history_file.write_text('{"session_id":"a","cost_usd":1}\ngarbage\n{"session_id":"b","cost_usd":2}\n')
+            self.assertEqual([e["session_id"] for e in st.read_history_events(history_file)], ["a", "b"])
+
+    def test_reads_legacy_single_object_file(self):
         with tempfile.TemporaryDirectory() as tmp:
             history_file = Path(tmp) / "usage_history.json"
-            history = {"sess-1": {"date": "2026-07-07", "cost_usd": 1.5}}
-            st.write_history(history_file, history)
-            self.assertEqual(st.read_history(history_file), history)
-
-    def test_write_leaves_no_stray_temp_file_behind(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            tmp_path = Path(tmp)
-            history_file = tmp_path / "usage_history.json"
-            st.write_history(history_file, {"sess-1": {"date": "2026-07-07", "cost_usd": 1.5}})
-            self.assertEqual(list(tmp_path.iterdir()), [history_file])
+            history_file.write_text(json.dumps({"s1": {"date": "2026-07-07", "cost_usd": 1.5, "model": "M"}}, indent=2))
+            events = st.read_history_events(history_file)
+            self.assertEqual(len(events), 1)
+            self.assertEqual(events[0]["session_id"], "s1")
+            self.assertEqual(events[0]["date"], "2026-07-07")
+            self.assertEqual(events[0]["cost_usd"], 1.5)
 
 
-class UpsertSessionRecordTests(unittest.TestCase):
-    def test_records_cost_model_and_project_keyed_by_session_id(self):
-        history: dict = {}
-        payload = {
-            "session_id": "abc123",
-            "cost": {"total_cost_usd": 0.5},
-            "model": {"display_name": "Claude Sonnet 5"},
-            "workspace": {"current_dir": "/home/user/my-project"},
-        }
-        self.assertTrue(st.upsert_session_record(history, payload))
-        record = history["abc123"]
-        self.assertEqual(record["cost_usd"], 0.5)
-        self.assertEqual(record["model"], "Claude Sonnet 5")
-        self.assertEqual(record["project"], "my-project")
-        self.assertEqual(record["date"], datetime.date.today().isoformat())
+class SnapshotFromPayloadTests(unittest.TestCase):
+    def test_records_cost_model_project_and_time(self):
+        snapshot = st.snapshot_from_payload(_payload(), now=_at(12, 9))
+        self.assertEqual(snapshot["session_id"], "abc123")
+        self.assertEqual(snapshot["cost_usd"], 0.5)
+        self.assertEqual(snapshot["model"], "Claude Sonnet 5")
+        self.assertEqual(snapshot["project"], "my-project")
+        self.assertEqual(snapshot["date"], "2026-12-12")
+        self.assertEqual(snapshot["ts"], "2026-12-12T09:00:00")
 
-    def test_returns_false_and_does_not_modify_history_when_session_id_missing(self):
-        history: dict = {}
-        self.assertFalse(st.upsert_session_record(history, {"cost": {"total_cost_usd": 0.5}}))
-        self.assertEqual(history, {})
+    def test_none_without_session_id(self):
+        self.assertIsNone(st.snapshot_from_payload({"cost": {"total_cost_usd": 0.5}}))
 
-    def test_overwrites_existing_record_for_same_session_id(self):
-        history = {"abc123": {"date": "2026-01-01", "cost_usd": 0.1, "model": None, "project": None}}
-        st.upsert_session_record(history, {"session_id": "abc123", "cost": {"total_cost_usd": 9.9}})
-        self.assertEqual(len(history), 1)
-        self.assertEqual(history["abc123"]["cost_usd"], 9.9)
+    def test_missing_cost_is_none_not_zero(self):
+        self.assertIsNone(st.snapshot_from_payload(_payload(cost=None))["cost_usd"])
 
 
 class BuildStatsReportTests(unittest.TestCase):
@@ -818,20 +843,190 @@ class BuildDashboardHtmlTests(unittest.TestCase):
 
 
 class RecordSessionTests(unittest.TestCase):
-    def test_writes_history_file_with_session_record(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            history_file = Path(tmp) / "usage_history.json"
-            payload = {"session_id": "abc123", "cost": {"total_cost_usd": 0.25}}
-            st.record_session(history_file, payload)
-            history = st.read_history(history_file)
-            self.assertIn("abc123", history)
-            self.assertEqual(history["abc123"]["cost_usd"], 0.25)
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp_path = Path(self._tmp.name)
+        self.history_file = self.tmp_path / "nested" / "usage_history.jsonl"
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_appends_snapshot_creating_parent_directories(self):
+        self.assertTrue(st.record_session(self.history_file, _payload(cost=0.25)))
+        events = st.read_history_events(self.history_file)
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["cost_usd"], 0.25)
 
     def test_does_not_create_file_when_session_id_missing(self):
+        self.assertFalse(st.record_session(self.history_file, {"cost": {"total_cost_usd": 0.25}}))
+        self.assertFalse(self.history_file.exists())
+
+    def test_skips_write_when_nothing_changed(self):
+        st.record_session(self.history_file, _payload(cost=0.25))
+        size = self.history_file.stat().st_size
+        self.assertFalse(st.record_session(self.history_file, _payload(cost=0.25)))
+        self.assertEqual(self.history_file.stat().st_size, size)
+
+    def test_appends_when_cost_or_model_changes(self):
+        st.record_session(self.history_file, _payload(cost=0.25))
+        self.assertTrue(st.record_session(self.history_file, _payload(cost=0.30)))
+        self.assertTrue(st.record_session(self.history_file, _payload(cost=0.30, model="Claude Opus 5")))
+        self.assertEqual(len(st.read_history_events(self.history_file)), 3)
+
+    def test_concurrent_sessions_both_survive(self):
+        # The old read-modify-write format lost one of two interleaved writers; appends can't.
+        st.record_session(self.history_file, _payload("s1", 1.0))
+        st.record_session(self.history_file, _payload("s2", 2.0))
+        st.record_session(self.history_file, _payload("s1", 1.5))
+        ids = {e["session_id"] for e in st.read_history_events(self.history_file)}
+        self.assertEqual(ids, {"s1", "s2"})
+
+    def test_repairs_a_missing_trailing_newline(self):
+        self.history_file.parent.mkdir(parents=True)
+        self.history_file.write_bytes(b'{"session_id":"other","cost_usd":1}')
+        st.record_session(self.history_file, _payload(cost=0.25))
+        self.assertEqual(len(st.read_history_events(self.history_file)), 2)
+
+    def test_converts_a_legacy_file_before_appending(self):
+        self.history_file.parent.mkdir(parents=True)
+        self.history_file.write_text(json.dumps({"abc123": {"date": "2026-07-07", "cost_usd": 0.25}}, indent=2))
+        self.assertTrue(st.record_session(self.history_file, _payload(cost=0.5)))
+        events = st.read_history_events(self.history_file)
+        self.assertEqual([e["cost_usd"] for e in events], [0.25, 0.5])
+
+    def test_legacy_conversion_still_skips_an_unchanged_snapshot(self):
+        self.history_file.parent.mkdir(parents=True)
+        self.history_file.write_text(json.dumps({"abc123": {
+            "date": "2026-07-07", "cost_usd": 0.5, "model": "Claude Sonnet 5", "project": "my-project",
+        }}))
+        self.assertFalse(st.record_session(self.history_file, _payload(cost=0.5)))
+        self.assertEqual(len(st.read_history_events(self.history_file)), 1)
+
+
+class MigrateLegacyHistoryTests(unittest.TestCase):
+    def test_copies_legacy_history_into_new_location(self):
         with tempfile.TemporaryDirectory() as tmp:
-            history_file = Path(tmp) / "usage_history.json"
-            st.record_session(history_file, {"cost": {"total_cost_usd": 0.25}})
-            self.assertFalse(history_file.exists())
+            legacy = Path(tmp) / "usage_history.json"
+            legacy.write_text(json.dumps({"s1": {"date": "2026-07-07", "cost_usd": 1.5}}))
+            target = Path(tmp) / "data" / "usage_history.jsonl"
+            self.assertTrue(st.migrate_legacy_history(target, legacy))
+            self.assertEqual(st.read_history_events(target)[0]["session_id"], "s1")
+            self.assertTrue(legacy.exists())  # the old file is left alone
+
+    def test_never_overwrites_existing_history(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            legacy = Path(tmp) / "usage_history.json"
+            legacy.write_text(json.dumps({"s1": {"date": "2026-07-07", "cost_usd": 1.5}}))
+            target = Path(tmp) / "usage_history.jsonl"
+            target.write_text('{"session_id":"keep","cost_usd":1}\n')
+            self.assertFalse(st.migrate_legacy_history(target, legacy))
+            self.assertEqual(st.read_history_events(target)[0]["session_id"], "keep")
+
+    def test_no_op_without_legacy_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "usage_history.jsonl"
+            self.assertFalse(st.migrate_legacy_history(target, Path(tmp) / "missing.json"))
+            self.assertFalse(target.exists())
+
+
+class HistorySlicesTests(unittest.TestCase):
+    def _snap(self, sid, cost, date="2026-12-12", model="M", project="p"):
+        return {"session_id": sid, "cost_usd": cost, "date": date, "model": model, "project": project}
+
+    def test_session_past_midnight_splits_cost_across_days(self):
+        snapshots = [
+            self._snap("s1", 1.0, "2026-12-11"),
+            self._snap("s1", 3.0, "2026-12-11"),
+            self._snap("s1", 4.5, "2026-12-12"),
+        ]
+        by_day = st.group_costs(st.history_slices(snapshots), "date")
+        self.assertEqual(by_day, {"2026-12-11": (3.0, 1), "2026-12-12": (1.5, 1)})
+
+    def test_model_switch_splits_cost_across_models(self):
+        snapshots = [self._snap("s1", 1.0, model="Opus"), self._snap("s1", 1.25, model="Sonnet")]
+        self.assertEqual(st.group_costs(st.history_slices(snapshots), "model"), {"Opus": (1.0, 1), "Sonnet": (0.25, 1)})
+
+    def test_counter_reset_counts_new_value_in_full(self):
+        snapshots = [self._snap("s1", 2.0), self._snap("s1", 0.5)]
+        self.assertAlmostEqual(sum(s["cost_usd"] for s in st.history_slices(snapshots)), 2.5)
+
+    def test_stale_out_of_order_snapshot_is_not_counted_twice(self):
+        # Overlapping renders appended 1.10 before 1.00: that's not a reset of the counter.
+        snapshots = [self._snap("s1", 1.10), self._snap("s1", 1.00), self._snap("s1", 1.20)]
+        self.assertAlmostEqual(sum(s["cost_usd"] for s in st.history_slices(snapshots)), 1.20)
+
+    def test_missing_cost_neither_adds_nor_resets(self):
+        snapshots = [self._snap("s1", 1.0), self._snap("s1", None), self._snap("s1", 1.5)]
+        self.assertAlmostEqual(sum(s["cost_usd"] for s in st.history_slices(snapshots)), 1.5)
+
+    def test_report_counts_a_two_day_session_once_in_the_total(self):
+        snapshots = [self._snap("s1", 1.0, "2026-12-11"), self._snap("s1", 2.0, "2026-12-12")]
+        report = st.build_stats_report(st.history_slices(snapshots))
+        self.assertIn("1 session tracked", report)
+        self.assertIn(st.format_usd(2.0), report)
+
+
+class CompactSnapshotsTests(unittest.TestCase):
+    def _snap(self, sid, cost, date="2026-12-12", model="M"):
+        return {"session_id": sid, "cost_usd": cost, "date": date, "model": model, "project": "p"}
+
+    def _totals(self, snapshots):
+        return {
+            key: st.group_costs(st.history_slices(snapshots), key) for key in ("date", "model", "project")
+        }
+
+    def test_drops_intermediate_snapshots_in_a_run(self):
+        snapshots = [self._snap("s1", c) for c in (0.1, 0.2, 0.3, 0.4)]
+        compacted = st.compact_snapshots(snapshots)
+        self.assertEqual([s["cost_usd"] for s in compacted], [0.1, 0.4])
+
+    def test_preserves_every_total(self):
+        snapshots = [
+            self._snap("s1", 0.5, "2026-12-11"), self._snap("s2", 1.0, "2026-12-11"),
+            self._snap("s1", 0.9, "2026-12-11"), self._snap("s1", 1.2, "2026-12-12"),
+            self._snap("s1", 0.3, "2026-12-12"),  # counter reset
+            self._snap("s1", 0.8, "2026-12-12"), self._snap("s1", 0.7, "2026-12-12"),  # stale write
+            self._snap("s1", 0.75, "2026-12-12"), self._snap("s1", 0.9, "2026-12-12"),
+            self._snap("s1", 1.1, "2026-12-12", model="Opus"),
+            self._snap("s2", None, "2026-12-12"), self._snap("s2", 1.4, "2026-12-12"),
+            self._snap("s2", 1.9, "2026-12-12"),
+        ]
+        compacted = st.compact_snapshots(snapshots)
+        self.assertLess(len(compacted), len(snapshots))
+        before, after = self._totals(snapshots), self._totals(compacted)
+        for key in before:
+            self.assertEqual(before[key].keys(), after[key].keys())
+            for label in before[key]:
+                self.assertAlmostEqual(before[key][label][0], after[key][label][0])
+                self.assertEqual(before[key][label][1], after[key][label][1])
+
+    def test_compact_history_file_only_past_threshold(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            history_file = Path(tmp) / "h.jsonl"
+            history_file.write_bytes(st._encode_snapshots([self._snap("s1", c / 10) for c in range(1, 50)]))
+            self.assertFalse(st.compact_history_file(history_file, threshold=10**9))
+            self.assertTrue(st.compact_history_file(history_file, threshold=1))
+            self.assertEqual(len(st.read_history_events(history_file)), 2)
+            self.assertEqual(list(Path(tmp).iterdir()), [history_file])  # no temp file left behind
+
+    def test_compaction_never_erases_a_legacy_or_unrecognized_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            legacy = Path(tmp) / "old.json"
+            legacy.write_text(json.dumps({"s1": {"date": "2026-07-07", "cost_usd": 1.5}}, indent=2))
+            junk = Path(tmp) / "junk.jsonl"
+            junk.write_text("not json\nat all\n")
+            for path in (legacy, junk):
+                before = path.read_bytes()
+                self.assertFalse(st.compact_history_file(path, threshold=1))
+                self.assertEqual(path.read_bytes(), before)
+
+    def test_failed_replace_leaves_no_temp_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "h.jsonl"
+            with patch("statusline_toolkit.os.replace", side_effect=PermissionError("locked")):
+                with self.assertRaises(PermissionError):
+                    st._replace_file(target, b"x\n")
+            self.assertEqual(list(Path(tmp).iterdir()), [])
 
 
 class GetTerminalWidthTests(unittest.TestCase):
@@ -1267,6 +1462,354 @@ class DashboardCliTests(unittest.TestCase):
             ])
             content = dashboard_path.read_text(encoding="utf-8")
             self.assertIn(st.format_currency(0.92, "EUR"), content)
+
+
+class CompactLabelTests(unittest.TestCase):
+    def setUp(self):
+        self.data = {
+            **st.DEMO_PAYLOAD,
+            "workspace": {"current_dir": "/home/user/a-really-long-project-name"},
+        }
+
+    def _parts(self, compact):
+        return st._build_summary_parts(self.data, None, None, use_color=False, compact=compact)
+
+    def test_compact_forms(self):
+        parts = self._parts(compact=True)
+        self.assertEqual(parts["model"], "[Sonnet 5]")
+        self.assertEqual(parts["project"], "(a-really-lo…)")
+        self.assertEqual(parts["cost"], "$0.12")
+        self.assertEqual(parts["rate_limits"], "5h:24% 7d:41%")
+
+    def test_compact_model_name_leaves_other_names_alone(self):
+        self.assertEqual(st._compact_model_name("claude-opus-5"), "opus-5")
+        self.assertEqual(st._compact_model_name("GPT Something"), "GPT Something")
+
+    def test_shortens_before_dropping(self):
+        full, compact = self._parts(False), self._parts(True)
+        full_line = st._assemble_summary_line(full, frozenset())
+        # Just enough room once the model name is shortened: nothing should be dropped.
+        width = st.visible_length(full_line) - (len("Claude ") - 0)
+        line = st.fit_summary_line(full, width, compact_parts=compact)
+        self.assertIn("[Sonnet 5]", line)
+        self.assertIn("5h: 24%", line)
+        self.assertIn("a-really-long-project-name", line)
+
+    def test_still_drops_when_shortening_is_not_enough(self):
+        full, compact = self._parts(False), self._parts(True)
+        line = st.fit_summary_line(full, 40, compact_parts=compact)
+        self.assertNotIn("5h", line)
+        self.assertIn("$0.12", line)
+
+    def test_restores_full_form_when_a_drop_freed_enough_room(self):
+        # DEMO_PAYLOAD's short project name leaves too little to shorten, so rate limits must drop.
+        full = st._build_summary_parts(st.DEMO_PAYLOAD, None, None, use_color=False)
+        compact = st._build_summary_parts(st.DEMO_PAYLOAD, None, None, use_color=False, compact=True)
+        without_limits = st._assemble_summary_line(full, frozenset({"rate_limits"}))
+        # Room for everything but the rate limits, at full length: shortening the cost
+        # alone wouldn't have been enough, but once rate limits drop it should be restored.
+        line = st.fit_summary_line(full, st.visible_length(without_limits), compact_parts=compact)
+        self.assertEqual(line, without_limits)
+
+    def test_render_summary_line_fits_width(self):
+        line = st.render_summary_line(self.data, None, None, use_color=False, max_width=60)
+        self.assertLessEqual(st.visible_length(line), 60)
+
+
+class HyperlinkTests(unittest.TestCase):
+    def test_visible_length_ignores_osc8(self):
+        self.assertEqual(st.visible_length(st.hyperlink("(proj)", "file:///tmp/proj")), len("(proj)"))
+
+    def test_summary_links_project_and_dashboard(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dashboard = Path(tmp) / "usage_dashboard.html"
+            dashboard.write_text("<html></html>")
+            data = {"workspace": {"current_dir": tmp}}
+            links = st.summary_links(data, dashboard)
+            self.assertEqual(links["project"], Path(tmp).as_uri())
+            self.assertEqual(links["cost"], dashboard.absolute().as_uri())
+
+    def test_no_dashboard_link_until_one_exists(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            links = st.summary_links({"workspace": {"current_dir": tmp}}, Path(tmp) / "missing.html")
+            self.assertNotIn("cost", links)
+
+    def test_relative_project_dir_gets_no_link(self):
+        self.assertEqual(st.summary_links({"cwd": "relative/dir"}), {})
+
+    def test_links_wrap_rendered_segments(self):
+        data = {"model": {"display_name": "M"}, "workspace": {"current_dir": "/x/proj"}, "cost": {"total_cost_usd": 1.0}}
+        parts = st._build_summary_parts(data, None, None, use_color=False, links={"project": "file:///x/proj"})
+        self.assertEqual(parts["project"], st.hyperlink("(proj)", "file:///x/proj"))
+        self.assertEqual(parts["cost"], "$1.0000")
+
+
+class BuildStatuslineLauncherTests(unittest.TestCase):
+    def test_checkout_uses_cached_module_import(self):
+        with patch("statusline_toolkit._is_installed_package_dir", return_value=False):
+            command = st.build_statusline_command(Path(st.__file__))
+        module_dir = Path(st.__file__).resolve().parent.as_posix()
+        self.assertIn(f" -c \"import sys; sys.path[:] = ['{module_dir}'] + [p for p in sys.path if p];", command)
+        self.assertIn("import statusline_toolkit; statusline_toolkit.main()", command)
+
+    def test_installed_package_drops_cwd_without_adding_a_path(self):
+        with patch("statusline_toolkit._is_installed_package_dir", return_value=True):
+            command = st.build_statusline_command(Path(st.__file__), "EUR")
+        self.assertIn(' -c "import sys; sys.path[:] = [p for p in sys.path if p]; import statusline_toolkit;', command)
+        self.assertNotIn(" -m ", command)
+        self.assertTrue(command.endswith("--currency EUR"))
+
+    def test_unsafe_directory_falls_back_to_shell_quoted_script_path(self):
+        import shlex
+
+        with tempfile.TemporaryDirectory() as tmp:
+            odd_dir = Path(tmp) / "it's $HOME"
+            odd_dir.mkdir()
+            script = odd_dir / "statusline_toolkit.py"
+            script.write_text("")
+            with patch("statusline_toolkit._is_installed_package_dir", return_value=False):
+                command = st.build_statusline_command(script)
+        self.assertNotIn(" -c ", command)
+        self.assertEqual(shlex.split(command)[1], script.resolve().as_posix())
+
+    def test_usd_means_no_currency_flag(self):
+        command = st.build_statusline_command(Path(st.__file__), "usd")
+        self.assertNotIn("--currency", command)
+        self.assertNotIn("--idr", command)
+
+    def test_bar_style_and_hyperlinks_flags(self):
+        command = st.build_statusline_command(Path(st.__file__), "EUR", True, "dots", True)
+        self.assertTrue(command.endswith("--currency EUR --track --bar-style dots --hyperlinks"))
+
+    def test_launcher_runs_and_ignores_modules_in_the_project_directory(self):
+        import subprocess
+        import shlex
+
+        command = st.build_statusline_command(Path(st.__file__), "USD")
+        sample = Path(st.__file__).parent / "sample_statusline_data.json"
+        with tempfile.TemporaryDirectory() as project:
+            # Claude Code runs the status line from the user's project: files there must not
+            # shadow the standard library or the toolkit itself.
+            for name in ("json.py", "re.py", "argparse.py", "statusline_toolkit.py"):
+                (Path(project) / name).write_text("raise SystemExit('shadowed by the project directory')\n")
+            argv = shlex.split(command) + [
+                "--input", str(sample), "--no-color", "--no-plugins", "--no-adapt",
+                "--config", str(Path(project) / "none.json"),
+            ]
+            result = subprocess.run(argv, capture_output=True, text=True, encoding="utf-8", timeout=30, cwd=project)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Claude Sonnet 5", result.stdout)
+
+
+class InstallUpgradeTests(unittest.TestCase):
+    def test_replaces_an_older_toolkit_command_without_asking(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            settings_path = Path(tmp) / "settings.json"
+            old = '"/usr/bin/python3" "/old/place/statusline_toolkit.py" --idr'
+            settings_path.write_text(json.dumps({"statusLine": {"type": "command", "command": old}}))
+            with patch("builtins.input", side_effect=AssertionError("should not prompt")), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                st.install_statusline(settings_path, assume_yes=False)
+            command = json.loads(settings_path.read_text())["statusLine"]["command"]
+            self.assertNotEqual(command, old)
+            self.assertTrue((Path(tmp) / "settings.json.bak").exists())
+
+    def test_asks_before_replacing_a_toolkit_command_with_hand_added_flags(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            settings_path = Path(tmp) / "settings.json"
+            mine = '"/usr/bin/python3" "/x/statusline_toolkit.py" --idr --width 140'
+            settings_path.write_text(json.dumps({"statusLine": {"type": "command", "command": mine}}))
+            with patch("builtins.input", return_value="n") as ask, contextlib.redirect_stdout(io.StringIO()):
+                st.install_statusline(settings_path, assume_yes=False)
+            ask.assert_called_once()
+            self.assertEqual(json.loads(settings_path.read_text())["statusLine"]["command"], mine)
+
+    def test_recognizes_toolkit_commands_but_not_lookalike_wrappers(self):
+        self.assertTrue(st.is_toolkit_command('"py" "/a/statusline_toolkit.py" --idr'))
+        self.assertTrue(st.is_toolkit_command(st.build_statusline_command(Path(st.__file__))))
+        self.assertTrue(st.is_toolkit_command("statusline-toolkit --idr"))
+        self.assertTrue(st.is_toolkit_command('"/home/me/.local/bin/statusline-toolkit" --track'))
+        self.assertFalse(st.is_toolkit_command("~/.claude/statusline-toolkit/my.sh"))
+        self.assertFalse(st.is_toolkit_command(None))
+
+    def test_still_asks_before_replacing_someone_elses_statusline(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            settings_path = Path(tmp) / "settings.json"
+            settings_path.write_text(json.dumps({"statusLine": {"type": "command", "command": "my-script.sh"}}))
+            with patch("builtins.input", return_value="n"), contextlib.redirect_stdout(io.StringIO()):
+                st.install_statusline(settings_path, assume_yes=False)
+            self.assertEqual(json.loads(settings_path.read_text())["statusLine"]["command"], "my-script.sh")
+
+
+class RateFileLocationTests(unittest.TestCase):
+    def test_user_file_wins_over_bundled(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            user, bundled = Path(tmp) / "user.json", Path(tmp) / "bundled.json"
+            bundled.write_text("{}")
+            with patch.object(st, "USER_RATE_FILE", user), patch.object(st, "BUNDLED_RATE_FILE", bundled):
+                self.assertEqual(st.default_rate_file(), bundled)
+                user.write_text("{}")
+                self.assertEqual(st.default_rate_file(), user)
+
+    def test_points_at_user_file_when_neither_exists(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            user, bundled = Path(tmp) / "user.json", Path(tmp) / "bundled.json"
+            with patch.object(st, "USER_RATE_FILE", user), patch.object(st, "BUNDLED_RATE_FILE", bundled):
+                self.assertEqual(st.default_rate_file(), user)
+
+    def test_save_rate_never_writes_the_bundled_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            user, bundled = Path(tmp) / "data" / "user.json", Path(tmp) / "bundled.json"
+            bundled.write_text(json.dumps({"rates": {"IDR": 16300}, "updated_at": "2026-01-01"}))
+            with patch.object(st, "USER_RATE_FILE", user), patch.object(st, "BUNDLED_RATE_FILE", bundled):
+                written = st.save_rate(bundled, "eur", 0.9)
+            self.assertEqual(written, user)
+            self.assertEqual(json.loads(bundled.read_text())["rates"], {"IDR": 16300})
+            self.assertEqual(json.loads(user.read_text())["rates"], {"IDR": 16300, "EUR": 0.9})
+
+
+class SessionReportTests(unittest.TestCase):
+    def setUp(self):
+        self.snapshots = [
+            {"ts": "2026-12-11T23:50:00", "date": "2026-12-11", "session_id": "abc111", "cost_usd": 1.0,
+             "model": "Opus", "project": "proj"},
+            {"ts": "2026-12-12T00:10:00", "date": "2026-12-12", "session_id": "abc111", "cost_usd": 1.5,
+             "model": "Opus", "project": "proj"},
+            {"ts": "2026-12-12T08:00:00", "date": "2026-12-12", "session_id": "abc222", "cost_usd": 0.3,
+             "model": "Sonnet", "project": "other"},
+        ]
+
+    def test_lists_recent_sessions_newest_first(self):
+        report = st.build_session_report(self.snapshots, "")
+        self.assertLess(report.index("abc222"), report.index("abc111"))
+
+    def test_details_by_unique_prefix(self):
+        report = st.build_session_report(self.snapshots, "abc1")
+        self.assertIn("Session abc111", report)
+        self.assertIn("First seen   2026-12-11T23:50:00", report)
+        self.assertIn(st.format_usd(1.5), report)
+        self.assertIn("By day:", report)
+        self.assertIn(st.format_usd(0.5), report)  # the part after midnight
+
+    def test_ambiguous_prefix_lists_candidates(self):
+        report = st.build_session_report(self.snapshots, "abc")
+        self.assertIn("matches 2 sessions", report)
+
+    def test_unknown_session(self):
+        self.assertIn("No tracked session matches", st.build_session_report(self.snapshots, "zzz"))
+
+    def test_empty_history(self):
+        self.assertIn("No tracked sessions yet", st.build_session_report([], ""))
+
+
+class NewCliFlagTests(unittest.TestCase):
+    def _run(self, argv: list[str]) -> str:
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            st.main(argv)
+        return out.getvalue()
+
+    def test_preview_shows_every_style_and_width(self):
+        output = self._run(["--preview", "--no-color", "--config", "missing.json"])
+        for style in st.BAR_STYLES:
+            self.assertIn(style, output)
+        self.assertIn(" 40 cols", output)
+
+    def test_bar_style_flag_reaches_the_summary_line(self):
+        sample = Path(st.__file__).parent / "sample_statusline_data.json"
+        output = self._run(["--input", str(sample), "--no-color", "--bar-style", "ascii", "--no-plugins",
+                            "--config", "missing.json"])
+        self.assertIn("[####------] 42%", output)
+
+    def test_session_flag_reads_tracked_history(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            history_file = Path(tmp) / "h.jsonl"
+            st.record_session(history_file, _payload("sess-xyz", 0.75))
+            output = self._run(["--session", "sess-x", "--history-file", str(history_file), "--config", "missing.json"])
+            self.assertIn("Session sess-xyz", output)
+            output = self._run(["--session", "--history-file", str(history_file), "--config", "missing.json"])
+            self.assertIn("sess-xyz", output)
+
+    def test_doctor_reports_missing_settings_as_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = io.StringIO()
+            with self.assertRaises(SystemExit) as ctx, contextlib.redirect_stdout(out):
+                st.main([
+                    "--doctor", "--settings-file", str(Path(tmp) / "settings.json"),
+                    "--config", str(Path(tmp) / "config.json"),
+                    "--history-file", str(Path(tmp) / "h.jsonl"),
+                    "--plugins-dir", str(Path(tmp) / "plugins"),
+                ])
+            self.assertEqual(ctx.exception.code, 1)
+            self.assertIn("[FAIL]", out.getvalue())
+
+    def test_doctor_passes_after_setup_and_explains_plugin_errors(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            settings = tmp_path / "settings.json"
+            plugins = tmp_path / "plugins"
+            plugins.mkdir()
+            (plugins / "broken.py").write_text("raise RuntimeError('boom')\n")
+            (plugins / "good.py").write_text("def segment(data, use_color):\n    return '(ok)'\n")
+            config = tmp_path / "config.json"
+            config.write_text(json.dumps({"currrency": "EUR", "colors": {"model": "nope"}}))
+            with contextlib.redirect_stdout(io.StringIO()):
+                st.install_statusline(settings, assume_yes=True)
+            out = io.StringIO()
+            with self.assertRaises(SystemExit), contextlib.redirect_stdout(out):
+                st.main(["--doctor", "--settings-file", str(settings), "--config", str(config),
+                         "--history-file", str(tmp_path / "h.jsonl"), "--plugins-dir", str(plugins)])
+            report = out.getvalue()
+            self.assertIn("runs statusline-toolkit", report)
+            self.assertIn("bytecode is cached", report)
+            self.assertIn("Plugin broken: failed to import: RuntimeError: boom", report)
+            self.assertIn("Plugin good:", report)
+            self.assertIn("currrency", report)
+            self.assertIn("colors.model", report)
+
+
+class SetupWizardTests(unittest.TestCase):
+    def _run_wizard(self, answers: list[str] | type, tmp_path: Path) -> dict:
+        settings = tmp_path / "settings.json"
+        rate_file = tmp_path / "rates.json"
+        with patch("builtins.input", side_effect=answers), contextlib.redirect_stdout(io.StringIO()):
+            st.run_setup_wizard(settings, rate_file, use_color=False)
+        return json.loads(settings.read_text()) if settings.exists() else {}
+
+    def test_collects_choices_and_saves_a_new_rate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            settings = self._run_wizard(["eur", "0.9", "4", "y", "n", ""], tmp_path)
+            command = settings["statusLine"]["command"]
+            self.assertIn("--currency EUR --track --bar-style ascii", command)
+            self.assertNotIn("--hyperlinks", command)
+            self.assertEqual(json.loads((tmp_path / "rates.json").read_text())["rates"]["EUR"], 0.9)
+
+    def test_defaults_and_reprompts_on_bad_answers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            settings = self._run_wizard(["EURO", "", "9", "", "maybe", "", "y", ""], Path(tmp))
+            command = settings["statusLine"]["command"]
+            self.assertIn("--currency IDR", command)
+            self.assertIn(f"--bar-style {st.DEFAULT_BAR_STYLE}", command)
+            self.assertIn("--hyperlinks", command)
+            self.assertNotIn("--track", command)
+
+    def test_declining_writes_nothing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(self._run_wizard(["usd", "", "", "", "n"], Path(tmp)), {})
+
+    def test_end_of_input_cancels(self):
+        with tempfile.TemporaryDirectory() as tmp, self.assertRaises(SystemExit):
+            self._run_wizard(EOFError, Path(tmp))
+
+    def test_main_only_starts_wizard_in_an_interactive_terminal(self):
+        with patch("statusline_toolkit.run_setup_wizard") as wizard, \
+                patch("statusline_toolkit.install_statusline") as install, \
+                patch("sys.stdin.isatty", return_value=True):
+            st.main(["--setup", "--config", "missing.json"])
+            wizard.assert_called_once()
+            st.main(["--setup", "--currency", "IDR", "--config", "missing.json"])
+            install.assert_called_once()
 
 
 if __name__ == "__main__":

@@ -5,7 +5,38 @@ follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Fixed
+- Usage history and personal exchange rates no longer live next to the
+  script. For a pip/pipx install that was inside `site-packages`, so an
+  upgrade or reinstall deleted them. They now live in
+  `~/.claude/statusline-toolkit/`. Existing history is migrated
+  automatically, and the old file is left untouched.
+- A session that ran past midnight had its whole cost moved to the last
+  day it was seen. Each day (and each model, if you switch mid-session) now
+  gets the cost that was actually spent then.
+- Two Claude Code sessions tracking at the same moment could silently
+  overwrite each other's history update. History is now an append-only
+  log, so neither is lost.
+
 ### Added
+- `--doctor`: checks Python, the `statusLine` entry in `settings.json`
+  (including whether its interpreter and script still exist), the personal
+  defaults file (unknown keys, invalid colors), exchange rates, usage
+  history and every plugin. It reports why a plugin was skipped and how
+  long each one takes. Exits with 1 if anything is broken.
+- `--session [ID]`: lists the most recent tracked sessions, or shows one
+  session (by ID or a unique prefix): first and last seen, total cost, the
+  models and projects it used, and its cost by day and by model.
+- `--bar-style` / `"bar_style"`: `blocks` (new default, 1/8-cell
+  precision), `braille`, `dots`, or the original `ascii`.
+- `--preview`: the summary line in every bar style and at several widths,
+  from sample data or `--input`.
+- `--hyperlinks` / `"hyperlinks"`: OSC 8 links. The project name opens the
+  project folder, and the cost opens the usage dashboard once it exists.
+- Interactive `--setup`: run on its own in a terminal, it asks for the
+  currency (and saves its rate if none is configured yet), bar style,
+  tracking and links, and shows a preview before writing anything.
+  Passing options or `-y` keeps the old non-interactive behavior.
 - Customizable colors for the model, project, cost, burn-rate, and duration
   segments (`colors` object in the personal defaults file — see the
   README's "Customizing colors" section). Accepts either a color name
@@ -20,6 +51,36 @@ follows [Keep a Changelog](https://keepachangelog.com/).
   amount in the report/dashboard.
 
 ### Changed
+- The default progress bar is now `blocks` (`▕████▎     ▏`). Use
+  `--bar-style ascii` or `"bar_style": "ascii"` for the old `[####------]`.
+- Adaptive width shortens segments before dropping any: `Claude Sonnet 5`
+  becomes `Sonnet 5`, long project names are truncated, rate limits lose
+  their spaces, and the cost is rounded to cents. A full form comes back if
+  dropping a segment freed enough room.
+- `--track` writes `usage_history.jsonl` (one JSON line per change) instead
+  of rewriting `usage_history.json` on every render. Renders where nothing
+  changed don't write at all, and the log is compacted past 1 MiB without
+  changing any total. Old-format files are still read, and a custom
+  `--history-file` in the old format is converted on the next `--track`.
+- `--setup` installs a `python -c` launcher that imports the module, so
+  Python's bytecode cache is used instead of recompiling the script on
+  every render (about 18 ms saved per render in local measurements). The
+  launcher removes the current directory (the project Claude Code runs it
+  in) from the import path, so project files can't shadow the standard
+  library or the toolkit. `--setup` now replaces a `statusLine` it wrote
+  itself without asking, but still asks before replacing anything else,
+  including a toolkit command with hand-added flags. `--currency USD`
+  installs no conversion at all.
+- A cost that drops slightly between two snapshots (an out-of-order write
+  from overlapping renders) is ignored instead of being counted as a
+  counter reset. Only a drop to half or less counts as a reset.
+- `--stats` and `--dashboard` count a session that spans several days or
+  models once in their totals.
+- Replaced `read_history`/`write_history`/`upsert_session_record` with
+  `read_history_events`, `record_session`, `history_slices` and
+  `load_history`. `group_costs`, `build_stats_report` and
+  `build_dashboard_html` take `history_slices` output, and still accept
+  the old `{session_id: record}` mapping.
 - `_dashboard_bar_rows`'s `highlight` parameter (a single label) became
   `highlights` (a label → badge-list mapping), so a row can carry more
   than one badge (e.g. a day that's both "Today" and "Priciest"). The
