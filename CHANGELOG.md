@@ -51,6 +51,11 @@ follows [Keep a Changelog](https://keepachangelog.com/).
   amount in the report/dashboard.
 
 ### Changed
+- Faster renders: modules only some commands need (`html`, `webbrowser`,
+  `importlib.util`, `shutil`, `platform`, `typing`) are no longer imported
+  on every statusline render, and argparse no longer pulls in `shutil` to
+  measure the terminal. Import plus render went from about 84 ms to 25 ms
+  in local measurements (92 ms for 1.0.0's script launcher).
 - The default progress bar is now `blocks` (`▕████▎     ▏`). Use
   `--bar-style ascii` or `"bar_style": "ascii"` for the old `[####------]`.
 - Adaptive width shortens segments before dropping any: `Claude Sonnet 5`

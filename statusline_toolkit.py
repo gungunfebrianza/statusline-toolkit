@@ -51,17 +51,19 @@ from __future__ import annotations
 
 import argparse
 import datetime
-import html
-import importlib.util
 import json
 import os
-import platform
 import re
-import shutil
 import sys
-import webbrowser
 from pathlib import Path
-from typing import Any, Iterable
+
+# Claude Code starts a fresh Python process for every statusline render, so import time is most of
+# a render's cost. Modules only some commands need (html, webbrowser, importlib.util, shutil,
+# platform, shlex, site) are imported inside the functions that use them, and typing only for type
+# checkers (they treat a TYPE_CHECKING variable as True; annotations are strings at runtime).
+TYPE_CHECKING = False
+if TYPE_CHECKING:
+    from typing import Any, Iterable
 
 __version__ = "1.0.0"
 
@@ -189,7 +191,11 @@ def supports_truecolor() -> bool:
         return True
     if os.environ.get("WT_SESSION"):
         return True
-    return platform.system() != "Windows"
+    return not _is_windows()
+
+
+def _is_windows() -> bool:
+    return sys.platform == "win32"
 
 
 def colorize(text: str, percentage: float, use_color: bool) -> str:
@@ -297,13 +303,24 @@ def path_uri(path: str) -> str | None:
 
 def get_terminal_width(fallback: int = 80) -> int:
     """
-    Detect the terminal width in columns (honors the COLUMNS env var, via shutil).
+    Detect the terminal width in columns: a positive COLUMNS env var wins, then the terminal
+    attached to stdout (what shutil.get_terminal_size does, without importing shutil).
 
     Falls back to `fallback` when there's no attached terminal to query — which is the
     common case when Claude Code runs this as a statusLine subprocess, so --width lets
     that be overridden explicitly if Claude Code's actual render width is known.
     """
-    return shutil.get_terminal_size(fallback=(fallback, 24)).columns
+    try:
+        columns = int(os.environ.get("COLUMNS", "0"))
+    except ValueError:
+        columns = 0
+    if columns > 0:
+        return columns
+    try:
+        columns = os.get_terminal_size(sys.__stdout__.fileno()).columns
+    except (AttributeError, ValueError, OSError):
+        return fallback
+    return columns if columns > 0 else fallback
 
 
 def read_input(path: str | None) -> dict[str, Any]:
@@ -1000,6 +1017,8 @@ def _dashboard_bar_rows(
     ["Today", "Priciest"]} if the same day is both) — a label with no entry gets no badge.
     `currency`/`rate`, if given, add a converted estimate next to each dollar amount.
     """
+    import html
+
     if not groups:
         return '<p class="empty">No data yet.</p>'
 
@@ -1030,6 +1049,8 @@ def _extreme_day_label(
     by_date: dict[str, tuple[float, int]], pick_max: bool, currency: str | None = None, rate: float | None = None
 ) -> str | None:
     """'DATE ($X.XXXX)' for the highest- or lowest-cost day in by_date, or None if there's no data."""
+    import html
+
     if not by_date:
         return None
     selector = max if pick_max else min
@@ -1051,6 +1072,8 @@ def build_dashboard_html(
     `generated_at` defaults to now; it's a parameter mainly so tests can pin a fixed timestamp.
     `currency`/`rate` (e.g. from --currency/--idr) add a converted estimate next to every amount.
     """
+    import html
+
     history = _as_slices(history)
     generated_at = generated_at or datetime.datetime.now()
     session_count = count_sessions(history)
@@ -1129,6 +1152,8 @@ def build_bar(percentage: float, width: int = 10, use_color: bool = True, style:
 
 def detect_os_label() -> str:
     """Human-readable OS name, used only for the setup confirmation message."""
+    import platform
+
     return {"Windows": "Windows", "Darwin": "macOS", "Linux": "Linux"}.get(platform.system(), platform.system())
 
 
@@ -1343,6 +1368,8 @@ def install_statusline(
             return
 
     if settings_path.exists():
+        import shutil
+
         backup_path = settings_path.parent / (settings_path.name + ".bak")
         shutil.copy2(settings_path, backup_path)
         print(f"Backed up existing settings to {backup_path}")
@@ -1402,6 +1429,7 @@ def discover_plugins(plugins_dir: Path, errors: list[tuple[str, str]] | None = N
     """
     if not plugins_dir.is_dir():
         return []
+    import importlib.util
 
     def skip(name: str, reason: str) -> None:
         if errors is not None:
@@ -1998,9 +2026,16 @@ def run_doctor(
     return 1 if failures else 0
 
 
+def _help_formatter(prog: str) -> argparse.HelpFormatter:
+    # argparse builds a formatter even when no help is printed, and without an explicit width
+    # it imports shutil (and with it bz2/lzma/zstd) just to measure the terminal.
+    return argparse.HelpFormatter(prog, width=max(get_terminal_width() - 2, 40))
+
+
 def parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Inspect Claude Code statusline JSON data, with an optional USD->any-currency cost estimate.",
+        formatter_class=_help_formatter,
     )
     parser.add_argument(
         "--version", action="version", version=f"statusline-toolkit {__version__}",
@@ -2216,6 +2251,8 @@ def main(argv: list[str] | None = None) -> None:
         dashboard_path.write_text(dashboard_html, encoding="utf-8")
         print(f"Wrote {dashboard_path}")
         if args.open:
+            import webbrowser
+
             webbrowser.open(dashboard_path.resolve().as_uri())
         return
 

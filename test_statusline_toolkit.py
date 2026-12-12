@@ -109,11 +109,11 @@ class SupportsTruecolorTests(unittest.TestCase):
             self.assertTrue(st.supports_truecolor())
 
     def test_false_on_plain_windows_without_signals(self):
-        with patch.dict("os.environ", {}, clear=True), patch("statusline_toolkit.platform.system", return_value="Windows"):
+        with patch.dict("os.environ", {}, clear=True), patch("statusline_toolkit._is_windows", return_value=True):
             self.assertFalse(st.supports_truecolor())
 
     def test_true_on_linux_without_signals(self):
-        with patch.dict("os.environ", {}, clear=True), patch("statusline_toolkit.platform.system", return_value="Linux"):
+        with patch.dict("os.environ", {}, clear=True), patch("statusline_toolkit._is_windows", return_value=False):
             self.assertTrue(st.supports_truecolor())
 
 
@@ -1030,15 +1030,24 @@ class CompactSnapshotsTests(unittest.TestCase):
 
 
 class GetTerminalWidthTests(unittest.TestCase):
-    def test_uses_shutil_terminal_size(self):
-        with patch("statusline_toolkit.shutil.get_terminal_size", return_value=os.terminal_size((123, 24))):
+    def test_uses_attached_terminal_size(self):
+        with patch.dict("os.environ", {}, clear=True), \
+                patch("statusline_toolkit.os.get_terminal_size", return_value=os.terminal_size((123, 24))):
+            self.assertEqual(st.get_terminal_width(), 123)
+
+    def test_columns_env_var_wins(self):
+        with patch.dict("os.environ", {"COLUMNS": "77"}), \
+                patch("statusline_toolkit.os.get_terminal_size", return_value=os.terminal_size((123, 24))):
+            self.assertEqual(st.get_terminal_width(), 77)
+
+    def test_ignores_invalid_columns_env_var(self):
+        with patch.dict("os.environ", {"COLUMNS": "wide"}), \
+                patch("statusline_toolkit.os.get_terminal_size", return_value=os.terminal_size((123, 24))):
             self.assertEqual(st.get_terminal_width(), 123)
 
     def test_falls_back_when_no_terminal_attached(self):
-        with patch(
-            "statusline_toolkit.shutil.get_terminal_size",
-            side_effect=lambda fallback: os.terminal_size(fallback),
-        ):
+        with patch.dict("os.environ", {}, clear=True), \
+                patch("statusline_toolkit.os.get_terminal_size", side_effect=OSError("not a terminal")):
             self.assertEqual(st.get_terminal_width(fallback=80), 80)
 
 
@@ -1261,6 +1270,29 @@ class PluginIntegrationTests(unittest.TestCase):
         self.assertIn("Test Model", out.getvalue())
 
 
+class LazyImportTests(unittest.TestCase):
+    def test_render_does_not_import_command_only_modules(self):
+        import subprocess
+        import sys
+
+        sample = Path(st.__file__).parent / "sample_statusline_data.json"
+        code = (
+            "import sys, contextlib, io\n"
+            "sys.path[:] = [sys.argv[1]] + [p for p in sys.path if p]\n"
+            "import statusline_toolkit as st\n"
+            "with contextlib.redirect_stdout(io.StringIO()): st.main(sys.argv[2:])\n"
+            "print(' '.join(m for m in ('html', 'webbrowser', 'shutil', 'platform', 'importlib.util', 'typing') "
+            "if m in sys.modules))"
+        )
+        result = subprocess.run(
+            [sys.executable, "-c", code, str(Path(st.__file__).parent), "--input", str(sample), "--no-plugins",
+             "--config", str(Path(tempfile.gettempdir()) / "none.json")],
+            capture_output=True, text=True, timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "")
+
+
 class VersionFlagTests(unittest.TestCase):
     def test_prints_version_and_exits_zero(self):
         out = io.StringIO()
@@ -1425,7 +1457,7 @@ class DashboardCliTests(unittest.TestCase):
             history_file.write_text(json.dumps({"s1": {"date": "2026-07-05", "cost_usd": 1.0}}))
             dashboard_path = tmp_path / "dash.html"
 
-            with patch("statusline_toolkit.webbrowser.open") as mock_open:
+            with patch("webbrowser.open") as mock_open:
                 self._run([
                     "--dashboard",
                     "--history-file", str(history_file),
@@ -1442,7 +1474,7 @@ class DashboardCliTests(unittest.TestCase):
             history_file = tmp_path / "usage_history.json"
             history_file.write_text(json.dumps({"s1": {"date": "2026-07-05", "cost_usd": 1.0}}))
 
-            with patch("statusline_toolkit.webbrowser.open") as mock_open:
+            with patch("webbrowser.open") as mock_open:
                 self._run(["--dashboard", "--history-file", str(history_file)])
             mock_open.assert_not_called()
 
